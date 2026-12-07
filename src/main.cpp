@@ -13,37 +13,42 @@
 #include "pros/motors.h"
 #include "pros/motors.hpp"
 #include "pros/rtos.hpp"
-#include <cstdint>
 #include <cstdio>
 #include <sys/_intsup.h>
+#include <sys/types.h>
+
 
 // =========================================================
-// Robot configuration
+// Port configuration
+// #reigon portConfig
 // =========================================================
-
-// The main controller used to drive the robot
 pros::Controller master(pros::E_CONTROLLER_MASTER);
 
-pros::MotorGroup cascade({-6,8}, pros::MotorGearset::green);
-pros::Motor banshee(9, pros::MotorGearset::green);
-pros::Motor shoulder(21, pros::MotorGearset::green);
-pros::Motor intake(18, pros::MotorGearset::green);
+pros::MotorGroup cascade({-6,8}, pros::MotorGear::green);
+pros::Motor ratchet(7, pros::MotorGear::green);
+pros::Motor toggle(13, pros::MotorGear::green);
 
 // Left and right drive motors for the drivetrain.
-pros::MotorGroup leftDt({-1,-2}, pros::MotorGearset::blue);
-pros::MotorGroup rightDt({3,4}, pros::MotorGearset::blue);
+pros::MotorGroup leftDt({-1,-2}, pros::MotorGear::blue);
+pros::MotorGroup rightDt({3,4}, pros::MotorGear::blue);
 
 // Sensors for odometry
-pros::Imu imu(5);
-// pros::Rotation horizontal(8);
+pros::Imu imu(12);
+pros::Rotation horizontal(9);
 pros::Rotation vertical(-11);
 
-// Define the rotaion sensors as tracking wheels for odometry.
-// lemlib::TrackingWheel horizontalTracker(
-// 	&horizontal, 
-// 	lemlib::Omniwheel::NEW_2, 
-// 	0
-// );
+// #endreigon
+
+// =========================================================
+// lemlib config
+// #reigon lemlibConfig
+// =========================================================
+
+lemlib::TrackingWheel horizontalTracker(
+	&horizontal, 
+	lemlib::Omniwheel::NEW_2, 
+	0
+);
 lemlib::TrackingWheel verticalTracker(
 	&vertical, 
 	lemlib::Omniwheel::NEW_2, 
@@ -54,8 +59,7 @@ lemlib::TrackingWheel verticalTracker(
 lemlib::OdomSensors sensors(
 	&verticalTracker, 
 	nullptr,
-	nullptr,
-	// &horizontalTracker, 
+	&horizontalTracker, 
 	nullptr,
 	&imu
 );
@@ -76,9 +80,9 @@ lemlib::ControllerSettings lateral(
 	0,
 	150,
 	0,
-	1,
+	0.2,
 	100,
-	0.5,
+	1,
 	500,
 	0
 );
@@ -92,7 +96,7 @@ lemlib::ControllerSettings angular(
 	.5,
 	100,
 	2,
-	500,
+	300,
 	0
 );
 
@@ -120,33 +124,32 @@ lemlib::Chassis chassis(
 	&steer_curve
 );
 
-//Constant variables
-const bool DEBUG = true;
-const bool MANUAL_SHOULDER = true;
-const bool MANUAL_CASCADE = true;
-const int THROTTLE_MOD = 0;
-const bool GREYSON = true;
-const float CASCADE_IPD = ((21.0/32.0)*3.14159)*(1.0/360);
-const float SHOULDER_RATIO = 12.0/36.0;
-const int CASCADE_MAX = 36;
-const int CASCADE_POS_COUNT = CASCADE_MAX/3;
-const int CASCADE_SHOULDER_DELAY = 1000;
-const int CASCADE_LOWER_DELAY = 500;
+// #endreigon
 
-const int PIDTune = 0;
-const std::string AUTOS[] = {"left", "right", "skills"};
+// =========================================================
+// Variable definitions
+// #reigon variables
+// =========================================================
+//Constant variables
+const bool DEBUG = false;
+const bool GREYSON = false;
+const int PIDTune = 0; //0 = disabled, 1 = angular, 2 = liniar
+const float CASCADE_DPI = (10.0/9.0)*(9.0/7.0)*(9.0/3.5)*(1369.0/26.5);
+const std::string AUTOS[] = {"red", "right", "skills"};
 
 //Non Constant variables
 int timer = 105000;
-int cascadeSetpoint = 0;
-bool stationaryish = false;
-int auton = 0;
+int auton = 0; 
+int cascadeTarget = 0;
 bool inputsEnabled = false;
-int shoulderMax = 120;
-int cascadePositions[36/3];
+bool manualCascade = false;
 
+// #endreigon
 
-// Hot Motor Detection
+// =========================================================
+// Hot motor detection
+// #reigon hotMotorDetect
+// =========================================================
 std::string hotMotors() {
 	if (DEBUG) {printf("hotMotors\n");}
 	std::string hotMotors = "";
@@ -164,11 +167,8 @@ std::string hotMotors() {
 	if (cascade.is_over_temp(1) && !(cascade.get_voltage(1) == PROS_ERR)) {
 		hotMotors += "Cascade 1";
 	}
-	if (banshee.is_over_temp() && !(banshee.get_voltage() == PROS_ERR)) {
-		hotMotors += "Banshee ";
-	}
-	if (shoulder.is_over_temp() && !(shoulder.get_voltage() == PROS_ERR)) {
-		hotMotors += "Shoulder ";
+	if (ratchet.is_over_temp() && !(ratchet.get_voltage() == PROS_ERR)) {
+		hotMotors += "ratchet ";
 	}
 	if (!(hotMotors == "")) {
 	}
@@ -176,6 +176,11 @@ std::string hotMotors() {
 	return hotMotors;
 }
 
+// #endreigon
+// =========================================================
+// autoSelector
+// #reigon autoSelector
+// =========================================================
 void autoSelector(){
 	if (DEBUG) {printf("autoSelector\n");}
 	if (pros::lcd::read_buttons() == LCD_BTN_LEFT) {
@@ -196,8 +201,11 @@ void autoSelector(){
 		}
 	}
 }
-
+// #endreigon
+// ========================================================= 
 // Robot startup
+// #reigon init
+// =========================================================
 void initialize() {
 	if (DEBUG) {printf("initialize\n");}
 	// Initialize the V5 LCD screen for DEBUG output.
@@ -211,13 +219,7 @@ void initialize() {
 	// Set the zero position of the cascade and shoulder motors to their current positions.
 	cascade.set_zero_position(0);
 	cascade.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
-	shoulder.set_zero_position(0);
-	shoulder.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
-
-	for (int i = 0; i < CASCADE_POS_COUNT; ++i) {
-		cascadePositions[i] = static_cast<int>((i * 3.0) / CASCADE_IPD);
-	}
-
+	
 	// Background task that continuously prints the robot's current field position.
 	pros::Task displayInfo([&]() {
 		while (true) {
@@ -234,25 +236,25 @@ void initialize() {
 		}
 	});
 }
-
-void moveCascade(int change) {
-	cascadeSetpoint += change;
-	if (cascadeSetpoint >= CASCADE_POS_COUNT) {
-		cascadeSetpoint = CASCADE_POS_COUNT - 1;
-	} else if (cascadeSetpoint < 0) {
-		cascadeSetpoint = 0;
-	}
-	// cascade.move_absolute(cascadePositions[cascadeSetpoint], 200);
-}
-
-// Autonomous routines
-void leftAuton() {
-	if (DEBUG) {printf("leftAuton\n");}
-	leftDt.move_velocity(200);
-	rightDt.move_velocity(200);
+// #endreigon
+// =========================================================
+// Autons
+// #reigon autos
+// =========================================================
+void redAuton() {
+	if (DEBUG) {printf("redAuton\n");}
+	toggle.move_relative(-720*2, 200);	
+	cascade.move_absolute(2.5*CASCADE_DPI, 200);
+	pros::delay(200);
+	chassis.moveToPose(-16, -13, 45, 2000, {.forwards=false}, false);
+	ratchet.move_velocity(200);
 	pros::delay(500);
-	leftDt.brake();
-	rightDt.brake();	
+	chassis.moveToPoint(-10, -5, 2000, {}, false);
+	ratchet.move_velocity(0);
+	chassis.turnToHeading(90, 1000);
+	chassis.moveToPose(-34, -5, 45, 2000);
+	ratchet.move_velocity(-200);
+	chassis.moveToPose(-46, -16, 45, 2000);
 }
 void rightAuton() {
 	if (DEBUG) {printf("rightAuton\n");}
@@ -265,8 +267,12 @@ void skillsAuton() {
 void runAuto() {
 	if (DEBUG) {printf("runAuto\n");}
 	inputsEnabled = false;
+	switch (PIDTune) {
+		case 0: 
+		default: break;
+	}
 	switch (auton) {
-		case 0: leftAuton(); break;
+		case 0: redAuton(); break;
 		case 1: rightAuton(); break;
 		case 2: skillsAuton(); break;
 		default: break;
@@ -274,8 +280,12 @@ void runAuto() {
 	master.rumble(". . .");
 	inputsEnabled = true;
 }
+// #endreigon
 
-// Display inportent information on the controler
+// =========================================================
+// DriverControl
+// #reigon driverCon
+// =========================================================
 void controlerDisplay() {
 	if (DEBUG) {printf("controlerDisplay\n");}
 	while (true) {
@@ -299,9 +309,17 @@ void controlerDisplay() {
 	}
 }
 
-// =========================================================
-// Driver control
-// =========================================================
+template <typename MotorT>
+void buttonHold(pros::controller_digital_e_t fwdButton, pros::controller_digital_e_t revButton, MotorT& motor, int voltage = 12000) {
+	if (master.get_digital(fwdButton)) {
+		motor.move_voltage(voltage);
+	} else if (master.get_digital(revButton)) {
+		motor.move_voltage(-voltage);
+	} else {
+		motor.brake();
+	}
+}
+
 void opcontrol() { 
 	if (DEBUG) {printf("opcontrol\n");}
 	inputsEnabled = true;
@@ -310,113 +328,61 @@ void opcontrol() {
 	leftDt.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 	rightDt.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 
-	enum class CascadeSequenceState {
-		idle,
-		waitingToRaiseShoulder,
-		waitingToLowerCascade
-	};
-	CascadeSequenceState cascadeSequence = CascadeSequenceState::idle;
-	std::uint32_t cascadeSequenceStarted = 0;
-
 	while (true) {
-		const std::uint32_t now = pros::millis();
-		if (cascadeSequence == CascadeSequenceState::waitingToRaiseShoulder &&
-			now - cascadeSequenceStarted >= CASCADE_SHOULDER_DELAY) {
-			shoulder.move_absolute(180 / SHOULDER_RATIO, 200);
-			cascadeSequenceStarted = now;
-			cascadeSequence = CascadeSequenceState::waitingToLowerCascade;
-		} else if (cascadeSequence == CascadeSequenceState::waitingToLowerCascade &&
-			now - cascadeSequenceStarted >= CASCADE_LOWER_DELAY) {
-			moveCascade(-2);
-			cascadeSequence = CascadeSequenceState::idle;
-		}
+		if (inputsEnabled) {
+			if (GREYSON) {
+				chassis.tank(master.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y), 
+						    master.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_Y));
+			} else {
+				chassis.arcade(master.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y), 
+							       master.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X));
+			}
 
-		imu.get_pitch();
-		if (inputsEnabled) {
-			if (!GREYSON) {
-				chassis.arcade(
-					master.get_analog(ANALOG_LEFT_Y)+THROTTLE_MOD,
-					master.get_analog(ANALOG_RIGHT_X)
-				);
+			buttonHold(pros::E_CONTROLLER_DIGITAL_L2, 
+				       pros::E_CONTROLLER_DIGITAL_L1, ratchet);
+
+			buttonHold(pros::E_CONTROLLER_DIGITAL_Y, 
+				       pros::E_CONTROLLER_DIGITAL_B, toggle);
+
+			if (manualCascade) {
+				buttonHold(pros::E_CONTROLLER_DIGITAL_R2, 
+					       pros::E_CONTROLLER_DIGITAL_R1, cascade);
 			} else {
-				chassis.tank(
-					master.get_analog(ANALOG_LEFT_Y)+THROTTLE_MOD, 
-					master.get_analog(ANALOG_RIGHT_Y)+THROTTLE_MOD
-				);
-				if (
-					!pros::competition::is_connected() &&
-					master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_UP) && 
-					master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_DOWN)
-				) {
-					runAuto();
+				if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_DOWN)) {
+					cascadeTarget = 0;
+				} else if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R2)) {
+					cascadeTarget+=3;
+				} else if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
+					cascadeTarget-=6;
 				}
-			}
-			if (master.get_digital(pros::E_CONTROLLER_DIGITAL_R1)) {
-				banshee.move_velocity(200);
-				intake.move_velocity(200);
-			} else if (master.get_digital(pros::E_CONTROLLER_DIGITAL_R2)) {
-				banshee.move_velocity(-200);
-				intake.move_velocity(-200);
-			} else {
-				banshee.move_velocity(0);
-				intake.move_velocity(0);
-			}
-		}
-		if(MANUAL_SHOULDER && cascadeSequence == CascadeSequenceState::idle){
-			if (inputsEnabled) {
-				if (master.get_digital(pros::E_CONTROLLER_DIGITAL_Y)) {
-					shoulder.move_velocity(200);
-				} else if (master.get_digital(pros::E_CONTROLLER_DIGITAL_B)) {
-					shoulder.move_velocity(-200);
-				} else {
-					shoulder.move_velocity(0);
-				}
-			}
-		}
-		
-		if (inputsEnabled) {
-			if (true) {
-				if (cascadeSequence == CascadeSequenceState::idle &&
-					master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_X)) {
-					master.rumble(".");
-					if (cascadeSetpoint == 0) {
-						moveCascade(3);
-						cascadeSequenceStarted = pros::millis();
-						cascadeSequence = CascadeSequenceState::waitingToRaiseShoulder;
-					} else {
-						moveCascade(1);
-					}
-				} else if (cascadeSequence == CascadeSequenceState::idle &&
-					master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_A)) {
-					master.rumble(".");
-					moveCascade(-1);					
-				}
-				if (master.get_digital(pros::E_CONTROLLER_DIGITAL_L1)) {
-					cascade.move_velocity(200);
-				} else if (master.get_digital(pros::E_CONTROLLER_DIGITAL_L2)) {
-					cascade.move_velocity(-200);
-				} else {
-					cascade.move_velocity(0);
-				}
+				cascade.move_absolute(cascadeTarget*CASCADE_DPI, 200);
 			}
 		}
 		pros::delay(20);
 	}
+	
 }
+
+// #endreigon
+// =========================================================
+// pidTuning
+// #reigon pidTune
+// =========================================================
 
 void autonomous() {
 	if (DEBUG) {printf("autonomous\n");}
 	if (PIDTune == 0){ runAuto();} 
 	else if (PIDTune == 1){
-		chassis.turnToHeading(90, 2000);
-		chassis.turnToHeading(0, 2000);
-		chassis.turnToHeading(180, 2000);
-		chassis.turnToHeading(0, 2000);
+		chassis.turnToHeading(90, 9999999);
+		chassis.turnToHeading(0, 9999999);
+		chassis.turnToHeading(180, 9999999);
+		chassis.turnToHeading(0, 9999999);
 		
 	} else {
-		chassis.moveToPoint(0, 24, 2000);
-		chassis.moveToPoint(0, 0, 2000, {.forwards = false});
-		chassis.moveToPoint(0, 12, 2000);
-		chassis.moveToPoint(0, 0, 2000, {.forwards = false});
+		chassis.moveToPoint(0, 24, 9999999);
+		chassis.moveToPoint(0, 0, 9999999, {.forwards = false});
+		chassis.moveToPoint(0, 12, 9999999);
+		chassis.moveToPoint(0, 0, 9999999, {.forwards = false});
 	}
 }
+// #endreigon
