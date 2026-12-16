@@ -4,7 +4,10 @@
 #include "lemlib/chassis/trackingWheel.hpp"
 #include "liblvgl/llemu.h"
 #include "liblvgl/llemu.hpp"
+#include "mvlib/types.hpp"
+#include "mvlib/watches.hpp"
 #include "pros/abstract_motor.hpp"
+#include "pros/adi.h"
 #include "pros/imu.hpp"
 #include "pros/llemu.hpp"
 #include "pros/misc.h"
@@ -13,9 +16,13 @@
 #include "pros/motors.h"
 #include "pros/motors.hpp"
 #include "pros/rtos.hpp"
+#include "pros/apix.h" // IWYU pragma: keep
 #include <cstdio>
 #include <sys/_intsup.h>
 #include <sys/types.h>
+#include "mvlib/api.hpp" // IWYU pragma: keep
+#include "mvlib/Optional/lemlib.hpp"
+#define MVLIB_USE_SIMPLES // Optional; for more concise code
 
 
 // =========================================================
@@ -35,7 +42,7 @@ pros::MotorGroup rightDt({3,4}, pros::MotorGear::blue);
 // Sensors for odometry
 pros::Imu imu(12);
 pros::Rotation horizontal(9);
-pros::Rotation vertical(-11);
+pros::Rotation vertical(-14);
 
 // #endreigon
 
@@ -219,11 +226,51 @@ void initialize() {
 	// Set the zero position of the cascade and shoulder motors to their current positions.
 	cascade.set_zero_position(0);
 	cascade.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+
+	auto& logger = mvlib::Logger::getInstance();
+	logger.setBuildDate(__DATE__);
+	mvlib::setOdom(&chassis);
+	logger.setRobot({
+		.leftDrivetrain = &leftDt,
+		.rightDrivetrain = &rightDt
+	});
+	// logger.watch(
+	// 	"Battery Voltage (V)", mvlib::LogLevel::INFO,
+	// 	mvlib::WatchMode::onInterval, 1000,
+	// 	[]() { return pros::battery::get_voltage() / 1000.0; }
+	// );
+	// logger.watch(
+	// 	"CascadePOS (Deg)", mvlib::LogLevel::INFO,
+	// 	mvlib::WatchMode::onInterval, 500,
+	// 	[]() 
+	// 	{return (cascade.get_position(1)+cascade.get_position(0)/2)/CASCADE_DPI;}
+	// );
+	// logger.watch(
+	// 	"Ratchet Claw Veo (rpm)", mvlib::LogLevel::INFO, 
+	// 	mvlib::WatchMode::onInterval, 500, []() 
+	// 	{return ratchet.get_actual_velocity();}
+	// );
+	// logger.watch(
+	// 	"Ratchet Claw Commanded Veo (rpm)", mvlib::LogLevel::INFO, 
+	// 	mvlib::WatchMode::onInterval, 500, []() 
+	// 	{return ratchet.get_target_velocity();}
+	// );
+	// logger.watch(
+	// 	"Toggle Veo (rpm)", mvlib::LogLevel::INFO, 
+	// 	mvlib::WatchMode::onInterval, 500, []() 
+	// 	{return toggle.get_actual_velocity();}
+	// );
+	// logger.watch(
+	// 	"Toggle Commanded Veo (rpm)", mvlib::LogLevel::INFO, 
+	// 	mvlib::WatchMode::onInterval, 500, []() 
+	// 	{return toggle.get_target_velocity();}
+	// );
+
+	if(!DEBUG){logger.start();}
 	
 	// Background task that continuously prints the robot's current field position.
 	pros::Task displayInfo([&]() {
 		while (true) {
-			// printf("X: %f Y: %f Theta: %f\n", chassis.getPose().x,chassis.getPose().y,chassis.getPose().theta);
 			pros::lcd::print(0, "X: %f", chassis.getPose().x);
 			pros::lcd::print(1, "Y: %f", chassis.getPose().y);
 			pros::lcd::print(2, "Theta: %f", fmod(chassis.getPose().theta, 360));
@@ -271,11 +318,19 @@ void runAuto() {
 		case 0: 
 		default: break;
 	}
-	switch (auton) {
-		case 0: redAuton(); break;
-		case 1: rightAuton(); break;
-		case 2: skillsAuton(); break;
-		default: break;
+	if (!(horizontal.get_angle() == PROS_ERR || vertical.get_angle() == PROS_ERR)) {
+		switch (auton) {
+			case 0: redAuton(); break;
+			case 1: rightAuton(); break;
+			case 2: skillsAuton(); break;
+			default: break;
+		}
+	} else {
+		leftDt.move_velocity(200);
+		rightDt.move_voltage(200);
+		pros::delay(500);
+		leftDt.brake();
+		rightDt.brake();
 	}
 	master.rumble(". . .");
 	inputsEnabled = true;
@@ -331,28 +386,28 @@ void opcontrol() {
 	while (true) {
 		if (inputsEnabled) {
 			if (GREYSON) {
-				chassis.tank(master.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y), 
-						    master.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_Y));
+				chassis.tank(-master.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_Y), 
+						    -master.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y));
 			} else {
-				chassis.arcade(master.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y), 
+				chassis.arcade(-master.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y), 
 							       master.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X));
 			}
 
-			buttonHold(pros::E_CONTROLLER_DIGITAL_L2, 
-				       pros::E_CONTROLLER_DIGITAL_L1, ratchet);
+			buttonHold(pros::E_CONTROLLER_DIGITAL_R2, 
+				       pros::E_CONTROLLER_DIGITAL_R1, ratchet);
 
-			buttonHold(pros::E_CONTROLLER_DIGITAL_Y, 
-				       pros::E_CONTROLLER_DIGITAL_B, toggle);
+			buttonHold(pros::E_CONTROLLER_DIGITAL_B, 
+				       pros::E_CONTROLLER_DIGITAL_Y, toggle);
 
 			if (manualCascade) {
-				buttonHold(pros::E_CONTROLLER_DIGITAL_R2, 
-					       pros::E_CONTROLLER_DIGITAL_R1, cascade);
+				buttonHold(pros::E_CONTROLLER_DIGITAL_L2, 
+					       pros::E_CONTROLLER_DIGITAL_L1, cascade);
 			} else {
 				if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_DOWN)) {
 					cascadeTarget = 0;
-				} else if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R2)) {
-					cascadeTarget+=3;
-				} else if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
+				} else if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L1)) {
+					cascadeTarget+=6;
+				} else if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L2)) {
 					cascadeTarget-=6;
 				}
 				cascade.move_absolute(cascadeTarget*CASCADE_DPI, 200);
